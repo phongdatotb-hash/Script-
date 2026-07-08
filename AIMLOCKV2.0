@@ -1,0 +1,343 @@
+-- -- Aimlock v2.0 VN (Luau - Delta Executor Compatible)
+_G.HeadSize = 50
+_G.Disabled = true -- Biến quản lý trạng thái của khu mở rộng Hitbox
+
+local Players, Camera, RunService, UIS, TweenService, Lighting, Workspace = game:GetService("Players"), workspace.CurrentCamera, game:GetService("RunService"), game:GetService("UserInputService"), game:GetService("TweenService"), game:GetService("Lighting"), game:GetService("Workspace")
+local LocalPlayer = Players.LocalPlayer
+local CoreGui = game:GetService("CoreGui")
+
+local Config = {Enabled = true, TeamCheck = false, FOV = 100, FOVCircleVisible = true, Smoothness = 0.2, TargetPart = "Head", ESPEnabled = true}
+local timeLockConn, starConn
+
+-- --- HÀM KHỞI TẠO TIỆN ÍCH (UTILITY FUNCTIONS) ---
+local function create(instanceType, parent, properties)
+    local inst = Instance.new(instanceType)
+    for k, v in pairs(properties) do
+        inst[k] = v
+    end
+    if parent then inst.Parent = parent end
+    return inst
+end
+
+local function addCorner(parent, radius)
+    return create("UICorner", parent, {CornerRadius = UDim.new(0, radius)})
+end
+
+local function addStroke(parent)
+    return create("UIStroke", parent, {Color = Color3.fromRGB(50, 70, 100), Thickness = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border})
+end
+
+-- Hàm hỗ trợ dọn dẹp cấu hình Shader cũ
+local function resetLightingComplete()
+    if timeLockConn then timeLockConn:Disconnect() timeLockConn = nil end
+    if starConn then starConn:Disconnect() starConn = nil end
+    
+    for _, obj in ipairs(Lighting:GetChildren()) do
+        if obj.Name:sub(1, 5) == "Vanut" or obj:IsA("Sky") then
+            obj:Destroy()
+        end
+    end
+    for _, obj in ipairs(Workspace:GetChildren()) do
+        if obj.Name == "VanutMeteor" then
+            obj:Destroy()
+        end
+    end
+    
+    Lighting.ClockTime = 14
+    Lighting.Brightness = 2
+    Lighting.OutdoorAmbient = Color3.fromRGB(128, 128, 128)
+    Lighting.Ambient = Color3.fromRGB(0, 0, 0)
+end
+
+local function updateGlossiness()
+    -- Cập nhật độ bóng bề mặt môi trường nếu cần thiết
+end
+
+-- --- HIỆU ỨNG CHẠY CHỮ KHI VỪA KHỞI CHẠY SCRIPT ---
+local function PlayIntroEffect()
+    local Blur = Instance.new("BlurEffect")
+    Blur.Size = 0
+    Blur.Parent = Lighting
+    TweenService:Create(Blur, TweenInfo.new(0.6, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {Size = 20}):Play()
+    
+    local IntroGui = create("ScreenGui", (gethui and gethui() or CoreGui), {Name = "IntroOverlay"})
+    local TextLabel = create("TextLabel", IntroGui, {
+        Size = UDim2.new(0, 600, 0, 50),
+        Position = UDim2.new(-0.7, 0, 0.45, 0),
+        BackgroundTransparency = 1,
+        Text = "Aimlock v2.0 VN",
+        TextColor3 = Color3.fromRGB(255, 255, 255),
+        Font = Enum.Font.SourceSansBold,
+        TextSize = 42,
+        TextStrokeTransparency = 0.2,
+        TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+    })
+    
+    task.spawn(function()
+        local textTween = TweenService:Create(TextLabel, TweenInfo.new(3, Enum.EasingStyle.Linear), {Position = UDim2.new(1.2, 0, 0.45, 0)})
+        textTween:Play()
+        textTween.Completed:Wait()
+        
+        IntroGui:Destroy()
+        
+        local blurTweenOut = TweenService:Create(Blur, TweenInfo.new(0.6, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {Size = 0})
+        blurTweenOut:Play()
+        blurTweenOut.Completed:Wait()
+        
+        Blur:Destroy()
+    end)
+end
+
+-- Kích hoạt hiệu ứng ngay khi vừa chạy code
+task.spawn(PlayIntroEffect)
+
+-- --- GIAO DIỆN CHÍNH (GUI) ---
+local ScreenGui = create("ScreenGui", nil, {Name = "DeltaAimAssistPremium", ResetOnSpawn = false})
+pcall(function() ScreenGui.Parent = gethui and gethui() or (syn and syn.protect_gui and syn.protect_gui(ScreenGui) and CoreGui) or LocalPlayer:WaitForChild("PlayerGui") end)
+
+-- FOV Circle
+local FOVCircle = Drawing.new("Circle")
+FOVCircle.Color, FOVCircle.Thickness, FOVCircle.NumSides, FOVCircle.Filled = Color3.fromRGB(0,255,0), 2, 60, false
+
+-- [MÃ 2]: NÚT CÀI ĐẶT NHỎ GỌN TRÊN MÀN HÌNH
+local ToggleMenuBtn = create("TextButton", ScreenGui, {
+    Size = UDim2.new(0, 36, 0, 36),
+    Position = UDim2.new(0, 15, 0, 15),
+    BackgroundColor3 = Color3.fromRGB(12, 22, 40),
+    Text = "⚙️",
+    TextColor3 = Color3.fromRGB(0, 215, 255),
+    Font = Enum.Font.GothamBold,
+    TextSize = 16,
+    Visible = false, -- Đợi màn hình loading chạy xong sẽ hiện
+    ZIndex = 5
+}) addCorner(ToggleMenuBtn, 18) addStroke(ToggleMenuBtn)
+
+-- [MÃ 1]: KHUNG BẢNG ĐIỀU KHIỂN CHÍNH (RIMURU ENGINE V6.4 ULTIMATE)
+local MainMenu = create("Frame", ScreenGui, {
+    Size = UDim2.new(0, 420, 0, 290),
+    Position = UDim2.new(0.5, -210, 0.35, -145),
+    BackgroundColor3 = Color3.fromRGB(10, 16, 28),
+    Visible = false,
+    ZIndex = 10
+}) addCorner(MainMenu, 8) addStroke(MainMenu)
+
+create("TextLabel", MainMenu, {
+    Size = UDim2.new(1, 0, 0, 30),
+    BackgroundColor3 = Color3.fromRGB(16, 26, 44),
+    Text = "BẢNG ĐIỀU KHIỂN - RIMURU ENGINE V6.4 ULTIMATE",
+    TextColor3 = Color3.fromRGB(255, 255, 255),
+    Font = Enum.Font.GothamBold,
+    TextSize = 11,
+    ZIndex = 11
+}) addCorner(MainMenu:FindFirstChildOfClass("TextLabel"), 8)
+
+ToggleMenuBtn.MouseButton1Click:Connect(function()
+    MainMenu.Visible = not MainMenu.Visible
+end)
+
+local TabContainer = create("Frame", MainMenu, {Size = UDim2.new(1, 0, 0, 28), Position = UDim2.new(0, 0, 0, 30), BackgroundColor3 = Color3.fromRGB(14, 22, 38), ZIndex = 11})
+local ContentContainer = create("Frame", MainMenu, {Size = UDim2.new(1, -12, 1, -68), Position = UDim2.new(0, 6, 0, 62), BackgroundTransparency = 1, ZIndex = 11})
+local Pages = {}
+
+local function createTab(name, order, pageFrame)
+    pageFrame.Size, pageFrame.BackgroundTransparency, pageFrame.Visible, pageFrame.Parent = UDim2.new(1, 0, 1, 0), 1, false, ContentContainer
+    Pages[name] = pageFrame
+    
+    local tBtn = create("TextButton", TabContainer, {
+        Size = UDim2.new(0.25, 0, 1, 0), 
+        Position = UDim2.new(0.25 * (order - 1), 0, 0, 0), 
+        BackgroundColor3 = Color3.fromRGB(18, 28, 46), 
+        Text = name, 
+        TextColor3 = Color3.fromRGB(140, 160, 180), 
+        Font = Enum.Font.GothamBold, 
+        TextSize = 10, 
+        BorderSizePixel = 0, 
+        ZIndex = 12
+    })
+    
+    tBtn.MouseButton1Click:Connect(function()
+        for k, p in pairs(Pages) do p.Visible = (k == name) end
+        for _, btn in pairs(TabContainer:GetChildren()) do if btn:IsA("TextButton") then btn.BackgroundColor3, btn.TextColor3 = Color3.fromRGB(18, 28, 46), Color3.fromRGB(140, 160, 180) end end
+        tBtn.BackgroundColor3, tBtn.TextColor3 = Color3.fromRGB(24, 42, 70), Color3.fromRGB(0, 210, 255)
+    end)
+    if order == 1 then tBtn.BackgroundColor3, tBtn.TextColor3, pageFrame.Visible = Color3.fromRGB(24, 42, 70), Color3.fromRGB(0, 210, 255), true end
+end
+
+-- KÉO THẢ MENU VÀ NÚT SETTING
+local makeDraggable = function(f, h)
+    local d, dStart, sPos
+    h.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then d, dStart, sPos = true, i.Position, f.Position end end)
+    UIS.InputChanged:Connect(function(i) if d and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then local delta = i.Position - dStart f.Position = UDim2.new(sPos.X.Scale, sPos.X.Offset + delta.X, sPos.Y.Scale, sPos.Y.Offset + delta.Y) end end)
+    UIS.InputEnded:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then d = false end end)
+end
+makeDraggable(ToggleMenuBtn, ToggleMenuBtn) makeDraggable(MainMenu, MainMenu:FindFirstChildOfClass("TextLabel"))
+
+-- --- KHỞI TẠO TRANG CHỨC NĂNG (TAB HACK CHÍNH) ---
+local PageChucNang = create("ScrollingFrame", nil, {CanvasSize = UDim2.new(0, 0, 0, 380), ScrollBarThickness = 2, BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 12})
+create("UIListLayout", PageChucNang, {Padding = UDim.new(0, 4)})
+
+local function CreateSlider(text, min, max, default, callback)
+    local Container = create("Frame", PageChucNang, {Size = UDim2.new(1, -4, 0, 45), BackgroundTransparency = 1, ZIndex = 12})
+    local Lbl = create("TextLabel", Container, {Size = UDim2.new(1, 0, 0, 20), BackgroundTransparency = 1, Text = text..": "..default, TextColor3 = Color3.fromRGB(200, 200, 200), TextXAlignment = "Left", ZIndex = 13})
+    local Bar = create("TextButton", Container, {Size = UDim2.new(1, 0, 0, 10), Position = UDim2.new(0, 0, 0, 22), BackgroundColor3 = Color3.fromRGB(60, 60, 60), Text = "", ZIndex = 13})
+    addCorner(Bar, 5)
+    local Fill = create("Frame", Bar, {Size = UDim2.new((default-min)/(max-min), 0, 1, 0), BackgroundColor3 = Color3.fromRGB(0, 200, 100), BorderSizePixel = 0, ZIndex = 13})
+    addCorner(Fill, 5)
+
+    local sliderActive = false
+    local function updateSlider(input)
+        local location = input.Position
+        local percentage = math.clamp((location.X - Bar.AbsolutePosition.X) / Bar.AbsoluteSize.X, 0, 1)
+        local val = max <= 1 and math.round((min + (max - min) * percentage) * 100) / 100 or math.floor(min + (max - min) * percentage)
+        Fill.Size = UDim2.new(percentage, 0, 1, 0)
+        Lbl.Text = text..": "..val
+        callback(val)
+    end
+    Bar.InputBegan:Connect(function(input) if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then sliderActive = true updateSlider(input) end end)
+    Bar.InputChanged:Connect(function(input) if sliderActive and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then updateSlider(input) end end)
+    UIS.InputEnded:Connect(function(input) if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then sliderActive = false end end)
+end
+
+local function CreateBtn(text, color, callback)
+    local B = create("TextButton", PageChucNang, {Size = UDim2.new(1, -4, 0, 32), BackgroundColor3 = color, Text = text, TextColor3 = Color3.fromRGB(255, 255, 255), Font = "SourceSansBold", TextSize = 13, ZIndex = 13})
+    addCorner(B, 5)
+    B.MouseButton1Click:Connect(function() callback(B) end)
+end
+
+CreateSlider("Kích thước Vòng Tròn (FOV)", 30, 300, Config.FOV, function(v) Config.FOV = v end)
+CreateSlider("Độ dính / Chính xác (1-10)", 1, 10, 5, function(v) Config.Smoothness = math.clamp(0.55 - (v * 0.05), 0.02, 0.5) end)
+
+CreateBtn("Khóa vào: ĐẦU (Head)", Color3.fromRGB(45, 45, 45), function(b)
+    Config.TargetPart = Config.TargetPart == "Head" and "HumanoidRootPart" or "Head"
+    b.Text = "Khóa vào: " .. (Config.TargetPart == "Head" and "ĐẦU (Head)" or "THÂN (Body)")
+end)
+
+CreateBtn("ESP Box: ĐANG BẬT", Color3.fromRGB(0, 150, 255), function(b)
+    Config.ESPEnabled = not Config.ESPEnabled
+    b.Text, b.BackgroundColor3 = "ESP Box: "..(Config.ESPEnabled and "ĐANG BẬT" or "ĐANG TẮT"), Config.ESPEnabled and Color3.fromRGB(0,150,255) or Color3.fromRGB(100,100,100)
+end)
+
+CreateBtn("Vòng tròn FOV: ĐANG BẬT", Color3.fromRGB(0, 200, 100), function(b)
+    Config.FOVCircleVisible = not Config.FOVCircleVisible
+    b.Text, b.BackgroundColor3 = "Vòng tròn FOV: "..(Config.FOVCircleVisible and "ĐANG BẬT" or "ĐANG TẮT"), Config.FOVCircleVisible and Color3.fromRGB(0,200,100) or Color3.fromRGB(100,100,100)
+end)
+
+CreateBtn("Mở rộng Hitbox: ĐANG BẬT", Color3.fromRGB(255, 100, 0), function(b)
+    _G.Disabled = not _G.Disabled
+    b.Text, b.BackgroundColor3 = "Mở rộng Hitbox: " .. (_G.Disabled and "ĐANG BẬT" or "ĐANG TẮT"), _G.Disabled and Color3.fromRGB(255, 100, 0) or Color3.fromRGB(100, 100, 100)
+end)
+
+CreateBtn("✨ CHẠY LẠI HIỆU ỨNG CHỮ ✨", Color3.fromRGB(130, 0, 180), function()
+    PlayIntroEffect()
+end)
+
+createTab("Chức Năng", 1, PageChucNang)
+
+-- --- KHỞI TẠO TRANG NGƯỜI DÙNG (TAB THÔNG TIN) ---
+local PageUser = create("Frame", nil, {BackgroundTransparency = 1, ZIndex = 12})
+local AvatarFrame = create("ImageLabel", PageUser, {Size = UDim2.new(0, 60, 0, 60), Position = UDim2.new(0, 10, 0, 15), BackgroundColor3 = Color3.fromRGB(16, 28, 48), Image = "rbxasset://textures/ui/Guideline.png", ZIndex = 13})
+addCorner(AvatarFrame, 30) addStroke(AvatarFrame)
+
+task.spawn(function()
+    pcall(function()
+        local content, isReady = Players:GetUserThumbnailAsync(LocalPlayer.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
+        if isReady then AvatarFrame.Image = content end
+    end)
+end)
+
+local UserInfoText = create("TextLabel", PageUser, {Size = UDim2.new(1, -85, 1, -20), Position = UDim2.new(0, 80, 0, 15), BackgroundTransparency = 1, Text = "Đang tải dữ liệu...", TextColor3 = Color3.fromRGB(200, 235, 255), Font = Enum.Font.Code, TextSize = 10, TextXAlignment = "Left", TextYAlignment = "Top", ZIndex = 13})
+
+local ScriptRunning = true
+local ESPCache = {}
+
+task.spawn(function()
+    local fpsCount, lastTick = 0, tick()
+    RunService.RenderStepped:Connect(function()
+        if not ScriptRunning then return end
+        fpsCount = fpsCount + 1
+        if tick() - lastTick >= 1 then
+            pcall(function() UserInfoText.Text = string.format("👤 Người chơi:\n%s\n\n🏷️ ID tên: @%s\n\n🚀 Tốc độ: %d FPS\n\n🎯 Độ nhạy: %.2f\n\n📱 Hệ thống: Mobile", LocalPlayer.DisplayName, LocalPlayer.Name, fpsCount, UIS.MouseDeltaSensitivity) end)
+            fpsCount, lastTick = 0, tick()
+        end
+    end)
+end)
+createTab("Người Dùng", 2, PageUser)
+
+-- [MÃ 3]: MỤC SHADER CHU KỲ NÂNG CAO (TAB SỐ 3)
+local PageShader = create("ScrollingFrame", nil, {CanvasSize = UDim2.new(0, 0, 0, 310), ScrollBarThickness = 2, BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 12}) create("UIListLayout", PageShader, {Padding = UDim.new(0, 4)})
+
+local function lockTime(targetTime)
+    if timeLockConn then timeLockConn:Disconnect() end
+    timeLockConn = RunService.Heartbeat:Connect(function() Lighting.ClockTime = targetTime end)
+end
+
+local function spawnAdvancedNight()
+    if starConn then starConn:Disconnect() end
+    local sky = create("Sky", Lighting, {Name = "VanutSky", SkyboxBk = "rbxassetid://6008860012", SkyboxDn = "rbxassetid://6008860012", SkyboxFt = "rbxassetid://6008860012", SkyboxLf = "rbxassetid://6008860012", SkyboxRt = "rbxassetid://6008860012", SkyboxUp = "rbxassetid://6008860012", StarCount = 5000, CelestialBodiesShown = true})
+    starConn = RunService.Heartbeat:Connect(function()
+        if math.random(1, 120) == 1 then
+            local startPos = Vector3.new(math.random(-200, 200), math.random(120, 180), math.random(-200, 200))
+            local meteor = create("Part", Workspace, {Name = "VanutMeteor", Size = Vector3.new(1, 1, 5), Material = Enum.Material.Neon, Color = Color3.fromRGB(200, 240, 255), Anchored = true, CanCollide = false, Position = startPos})
+            local trail = create("Trail", meteor, {Color = ColorSequence.new(Color3.fromRGB(0, 215, 255)), Lifetime = 0.5})
+            local targetPos = startPos + Vector3.new(math.random(-60, 60), -100, math.random(-60, 60))
+            local tween = TweenService:Create(meteor, TweenInfo.new(0.8, Enum.EasingStyle.QuadIn), {Position = targetPos, Transparency = 1})
+            tween:Play() tween.Completed:Connect(function() meteor:Destroy() end)
+        end
+    end)
+end
+
+local shaderFuncs = {
+    {"1: Bình minh vàng ấm áp (Khóa giờ)", function() lockTime(6.2) Lighting.Brightness, Lighting.OutdoorAmbient = 2.6, Color3.fromRGB(255, 225, 160) create("SunRaysEffect", Lighting, {Name = "VanutSunRays", Intensity = 0.35, Spread = 0.7}) end},
+    {"2: Trưa nắng rực rỡ sắc nét (Khóa giờ)", function() lockTime(12) Lighting.Brightness, Lighting.OutdoorAmbient = 3.4, Color3.fromRGB(150, 150, 150) create("SunRaysEffect", Lighting, {Name = "VanutSunRays", Intensity = 0.4, Spread = 0.6}) create("BloomEffect", Lighting, {Name = "VanutBloom", Intensity = 0.3, Size = 15, Threshold = 0.85}) end},
+    {"3: Hoàng hôn ánh hồng lãng mạn", function() lockTime(17.8) Lighting.Brightness, Lighting.OutdoorAmbient = 2.5, Color3.fromRGB(255, 170, 120) create("SunRaysEffect", Lighting, {Name = "VanutSunRays", Intensity = 0.4, Spread = 0.75}) end},
+    {"4: Đêm nhiều sao + Sao băng lung linh", function() lockTime(0) Lighting.Brightness, Lighting.Ambient, Lighting.OutdoorAmbient = 1.6, Color3.fromRGB(65, 70, 95), Color3.fromRGB(45, 50, 70) spawnAdvancedNight() end},
+    {"✨ Ý TƯỞNG 5: Cinematic Lofi (Dịu mát chiều sâu)", function() lockTime(16.5) Lighting.Brightness = 2.2 create("ColorCorrectionEffect", Lighting, {Name = "VanutCC", Saturation = -0.1, Contrast = 0.15, TintColor = Color3.fromRGB(255, 240, 220)}) create("BloomEffect", Lighting, {Name = "VanutBloom", Intensity = 0.2, Size = 10, Threshold = 0.9}) end},
+    {"✨ Ý TƯỞNG 6: Cyberpunk Neon (Tương phản cao rực sắc)", function() lockTime(19) Lighting.Brightness = 2.8 create("ColorCorrectionEffect", Lighting, {Name = "VanutCC", Saturation = 0.3, Contrast = 0.2, TintColor = Color3.fromRGB(230, 220, 255)}) create("BloomEffect", Lighting, {Name = "VanutBloom", Intensity = 0.6, Size = 24, Threshold = 0.5}) end}
+}
+
+for _, data in ipairs(shaderFuncs) do
+    local sb = create("TextButton", PageShader, {Size = UDim2.new(1, -4, 0, 32), BackgroundColor3 = Color3.fromRGB(22, 38, 64), Text = "   " .. data[1], TextColor3 = Color3.fromRGB(200, 230, 255), Font = Enum.Font.Gotham, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 13}) addCorner(sb, 4) addStroke(sb)
+    sb.MouseButton1Click:Connect(function() resetLightingComplete() data[2]() updateGlossiness() end)
+end
+
+local ClearShaderBtn = create("TextButton", PageShader, {Size = UDim2.new(1, -4, 0, 32), BackgroundColor3 = Color3.fromRGB(110, 35, 40), Text = "❌ XÓA TOÀN BỘ CẤU HÌNH SHADER", TextColor3 = Color3.fromRGB(255, 255, 255), Font = Enum.Font.GothamBold, TextSize = 10, ZIndex = 13}) addCorner(ClearShaderBtn, 4) addStroke(ClearShaderBtn)
+ClearShaderBtn.MouseButton1Click:Connect(function() resetLightingComplete() end)
+createTab("Shader", 3, PageShader)
+
+-- --- HỆ THỐNG AIM & ESP CORE ---
+local function CreateESP(p) if p ~= LocalPlayer and not ESPCache[p] and ScriptRunning then local b = Drawing.new("Square") b.Thickness, b.Filled, b.Visible = 1.5, false, false ESPCache[p] = {Box = b} end end
+local function RemoveESP(p) if ESPCache[p] then if ESPCache[p].Box then ESPCache[p].Box:Remove() end ESPCache[p] = nil end end
+
+for _, p in ipairs(Players:GetPlayers()) do CreateESP(p) end
+Players.PlayerAdded:Connect(CreateESP) Players.PlayerRemoving:Connect(RemoveESP)
+
+local function GetClosest()
+    if not Config.FOVCircleVisible or not ScriptRunning then return nil end
+    local target, maxDist, center = nil, Config.FOV, Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y/2)
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer and p.Character and p.Character:FindFirstChild(Config.TargetPart) and (not Config.TeamCheck or p.Team ~= LocalPlayer.Team) then
+            local hum = p.Character:FindFirstChildOfClass("Humanoid")
+            if hum and hum.Health > 0 then
+                local pos, onScreen = Camera:WorldToViewportPoint(p.Character[Config.TargetPart].Position)
+                local dist = (Vector2.new(pos.X, pos.Y) - center).Magnitude
+                if onScreen and dist < maxDist then maxDist, target = dist, p.Character[Config.TargetPart] end
+            end
+        end
+    end
+    return target
+end
+
+-- VÒNG LẶP CHÍNH (Đã sửa lỗi cú pháp hoàn chỉnh)
+RunService.RenderStepped:Connect(function()
+    if not ScriptRunning then return end
+    
+    -- MỞ RỘNG HITBOX
+    if _G.Disabled then
+        for i, v in next, Players:GetPlayers() do
+            if v.Name ~= LocalPlayer.Name then
+                pcall(function()
+                    if v.Character and v.Character:FindFirstChild("HumanoidRootPart") then
+                        local hrp = v.Character.HumanoidRootPart
+                        hrp.Size = Vector3.new(_G.HeadSize, _G.HeadSize, _G.HeadSize)
+                        hrp.Transparency = 0.7
+                        hrp.BrickColor = BrickColo
